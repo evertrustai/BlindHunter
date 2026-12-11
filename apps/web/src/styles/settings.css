@@ -1030,6 +1030,13 @@ a.ab-v:hover {
   opacity: 0.5;
   cursor: default;
 }
+/* The authorization link styled as a primary button (it's an <a>, not a <button>). */
+.conn-auth-link {
+  display: inline-block;
+  margin: 10px 0 2px;
+  text-decoration: none;
+  text-align: center;
+}
 .conn-dis {
   flex: none;
   padding: 7px 14px;

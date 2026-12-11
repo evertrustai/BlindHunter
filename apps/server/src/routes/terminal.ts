@@ -17,8 +17,26 @@ const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@
 // trailing lookahead requires a non-token char to have arrived, so a token split across chunks
 // isn't captured half-formed; the high minimum length rejects a stray fragment.
 const TOKEN_RE = /sk-ant-oat01-[A-Za-z0-9_-]{40,}(?=[^A-Za-z0-9_-])/
+// The OAuth authorization URL that `claude setup-token` prints ("Opening browser to sign in…"
+// / "Browser didn't open? Use the url below"). The CLI's own browser auto-open is unreliable
+// (it silently fails on many Windows setups), so we lift this URL out of the PTY stream and
+// hand it to the UI as a clickable link — the user never has to see the terminal. Matched
+// against the RAW buffer and bounded by a trailing control/quote/backslash char (the ANSI
+// reset or OSC terminator), so a URL split across chunks isn't captured half-formed.
+const AUTH_URL_RE =
+  /https:\/\/(?:[a-z0-9-]+\.)*(?:claude\.com|claude\.ai|anthropic\.com)\/[^\s\x00-\x1f\x7f'"\\]+(?=[\s\x00-\x1f\x7f'"\\])/i
 
 type WsSocket = SocketStream['socket']
+
+/** Send a structured control frame to the client as a BINARY message, so it's unambiguously
+ * distinct from raw PTY output (which is sent as text and written straight into xterm). */
+function sendCtrl(ws: WsSocket, obj: Record<string, unknown>): void {
+  try {
+    ws.send(Buffer.from(JSON.stringify(obj)))
+  } catch {
+    /* socket gone */
+  }
+}
 
 /** Store a captured token and register the subscription provider; report into the terminal. */
 async function storeToken(ws: WsSocket, token: string): Promise<void> {
@@ -27,15 +45,19 @@ async function storeToken(ws: WsSocket, token: string): Promise<void> {
     if (r.ok) {
       await upsertClaudeProvider()
       ws.send('\r\n\x1b[32m[BlindHunter] Token captured — Claude subscription connected. You can close this terminal.\x1b[0m\r\n')
+      sendCtrl(ws, { t: 'connected' })
     } else {
       ws.send(`\r\n\x1b[31m[BlindHunter] Could not store the token: ${r.error ?? 'unknown error'}\x1b[0m\r\n`)
+      sendCtrl(ws, { t: 'error', message: r.error ?? 'Could not store the token.' })
     }
   } catch (e) {
+    const message = e instanceof Error ? e.message : String(e)
     try {
-      ws.send(`\r\n\x1b[31m[BlindHunter] ${e instanceof Error ? e.message : String(e)}\x1b[0m\r\n`)
+      ws.send(`\r\n\x1b[31m[BlindHunter] ${message}\x1b[0m\r\n`)
     } catch {
       /* socket gone */
     }
+    sendCtrl(ws, { t: 'error', message })
   }
 }
 
@@ -88,6 +110,7 @@ export async function terminalRoutes(app: FastifyInstance): Promise<void> {
     // setup-token mode: once the shell shows a prompt, type the command; then watch for the token.
     let capBuf = ''
     let captured = false
+    let sentUrl = false
     let typed = !setupMode
     const typeCmd = () => {
       if (typed) return
@@ -110,12 +133,18 @@ export async function terminalRoutes(app: FastifyInstance): Promise<void> {
       capBuf += d
       if (capBuf.length > 60000) capBuf = capBuf.slice(-10000)
       const clean = capBuf.replace(ANSI, '')
-      if (!typed) {
-        if (/[>$#]\s*$/.test(clean)) {
-          if (typeTimer) clearTimeout(typeTimer)
-          typeCmd()
+      if (!typed && /[>$#]\s*$/.test(clean)) {
+        if (typeTimer) clearTimeout(typeTimer)
+        typeCmd()
+      }
+      // Surface the authorization URL as soon as the CLI prints it, so the UI can offer a
+      // reliable click-through link regardless of whether the CLI managed to open a browser.
+      if (!sentUrl) {
+        const um = capBuf.match(AUTH_URL_RE)
+        if (um) {
+          sentUrl = true
+          sendCtrl(ws, { t: 'auth_url', url: um[0] })
         }
-        return
       }
       if (!captured) {
         // Match the RAW buffer (not `clean`): the ANSI reset after the token is the boundary.

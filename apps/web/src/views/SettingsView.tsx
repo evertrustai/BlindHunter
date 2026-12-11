@@ -57,7 +57,7 @@ export function SettingsView({ onClose, onDataChanged, initialTab }: SettingsVie
         </nav>
         <div className="set-content">
           {tab === 'general' && <GeneralPane />}
-          {tab === 'models' && <ModelsPane />}
+          {tab === 'models' && <ModelsPane onProvidersChanged={onDataChanged} />}
           {tab === 'permissions' && <PermissionsPane />}
           {tab === 'integrations' && <IntegrationsPane />}
           {tab === 'import' && <ImportPane onDataChanged={onDataChanged} />}

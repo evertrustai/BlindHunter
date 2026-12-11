@@ -45,7 +45,7 @@ function fmtCtx(n?: number): string {
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9-_]+/g, '-').replace(/^-+|-+$/g, '')
 
-export function ModelsPane() {
+export function ModelsPane({ onProvidersChanged }: { onProvidersChanged?: () => void } = {}) {
   const [providers, setProviders] = useState<Provider[]>([])
   const [sub, setSub] = useState<Sub>('main')
   const [saving, setSaving] = useState(false)
@@ -65,9 +65,12 @@ export function ModelsPane() {
   const [fetching, setFetching] = useState(false)
   const [fetchErr, setFetchErr] = useState<string | null>(null)
 
-  async function reload() {
+  // `notify` bubbles the change to the parent (App) so the chat composer's model list
+  // refreshes the instant a provider is connected/removed — no manual page refresh. (connect-refresh fix)
+  async function reload(notify = false) {
     try {
       setProviders(await api.getProviders())
+      if (notify) onProvidersChanged?.()
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
     }
@@ -163,7 +166,7 @@ export function ModelsPane() {
         headers: Object.keys(headerObj).length ? headerObj : undefined,
         apiKey: apiKey.trim() || undefined,
       })
-      await reload()
+      await reload(true)
       setSub('main')
       setEditing(false)
     } catch (e) {
@@ -209,12 +212,12 @@ export function ModelsPane() {
       models: p.models,
       enabled: !p.enabled,
     })
-    await reload()
+    await reload(true)
   }
 
   async function disconnect(pid: string) {
     await api.deleteProvider(pid)
-    await reload()
+    await reload(true)
   }
 
   if (sub === 'catalog') {
@@ -362,8 +365,8 @@ export function ModelsPane() {
   return (
     <div className="msub">
       <div className="grouphdr">Connect an account</div>
-      <ClaudeConnect onChanged={reload} />
-      <CodexConnect onChanged={reload} />
+      <ClaudeConnect onChanged={() => void reload(true)} />
+      <CodexConnect onChanged={() => void reload(true)} />
 
       <div className="grouphdr" style={{ marginTop: 24 }}>Connected providers</div>
       {err && <div className="setrow-d" style={{ color: 'var(--danger)' }}>{err}</div>}

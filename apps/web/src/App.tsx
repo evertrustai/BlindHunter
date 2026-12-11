@@ -389,6 +389,9 @@ export function App() {
             onDataChanged={() => {
               void loadSessions()
               void loadGroups()
+              // A provider connect/disconnect (Claude, Codex, or an API key) changes which
+              // models exist — refresh the composer's model list immediately. (connect-refresh fix)
+              void loadModels()
             }}
           />
         )}

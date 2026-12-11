@@ -19,6 +19,9 @@ export function ClaudeConnect({ onChanged }: { onChanged?: () => void }) {
   const [showTerm, setShowTerm] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [err, setErr] = useState('')
+  // The authorization URL lifted out of the setup-token terminal, so we can offer a reliable
+  // click-through even when the CLI fails to open a browser on its own.
+  const [authUrl, setAuthUrl] = useState('')
 
   async function refresh() {
     try {
@@ -43,6 +46,7 @@ export function ClaudeConnect({ onChanged }: { onChanged?: () => void }) {
         if (st.connected) {
           setStatus(st)
           setConnecting(false)
+          setAuthUrl('')
           onChanged?.()
           // A just-minted token often can't list all models yet; re-fetch once it warms up.
           window.setTimeout(() => void refreshModels(), 6000)
@@ -139,7 +143,7 @@ export function ClaudeConnect({ onChanged }: { onChanged?: () => void }) {
           </div>
         </div>
         {!connecting && (
-          <button className="conn-go" onClick={() => { setErr(''); setConnecting(true) }}>
+          <button className="conn-go" onClick={() => { setErr(''); setAuthUrl(''); setConnecting(true) }}>
             Connect with Claude →
           </button>
         )}
@@ -150,9 +154,16 @@ export function ClaudeConnect({ onChanged }: { onChanged?: () => void }) {
           <div className="conn-connecting">
             <span className="conn-spin" />
             <span>
-              A browser opened — click <b>Authorize</b>. You'll be connected automatically, no copying needed.
+              {authUrl
+                ? <>Click <b>Open the authorization page</b> below, then click <b>Authorize</b>. You'll be connected automatically.</>
+                : <>Starting the authorization flow…</>}
             </span>
           </div>
+          {authUrl && (
+            <a className="conn-go conn-auth-link" href={authUrl} target="_blank" rel="noreferrer noopener">
+              Open the authorization page →
+            </a>
+          )}
           <div className="conn-setup-actions">
             <button className="conn-reopen" onClick={() => setShowTerm((s) => !s)}>
               {showTerm ? 'Hide terminal' : 'Show terminal'}
@@ -162,6 +173,7 @@ export function ClaudeConnect({ onChanged }: { onChanged?: () => void }) {
               onClick={() => {
                 setConnecting(false)
                 setShowTerm(false)
+                setAuthUrl('')
               }}
             >
               Cancel
@@ -170,7 +182,20 @@ export function ClaudeConnect({ onChanged }: { onChanged?: () => void }) {
           {/* The shell runs in the background (the server captures the token); the terminal is
               kept mounted but hidden, and only shown if Claude asks the user to paste a code. */}
           <div style={{ display: showTerm ? 'block' : 'none' }}>
-            <SetupTokenTerminal />
+            <SetupTokenTerminal
+              onAuthUrl={(url) => {
+                setAuthUrl(url)
+                // Best-effort auto-open; popup blockers may stop this, so the visible link above
+                // is the reliable path (its click is a real user gesture).
+                try {
+                  window.open(url, '_blank', 'noopener,noreferrer')
+                } catch {
+                  /* ignore — user can click the link */
+                }
+              }}
+              onConnected={() => void refresh()}
+              onError={(message) => setErr(message)}
+            />
           </div>
         </div>
       ) : (
